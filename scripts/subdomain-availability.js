@@ -37,7 +37,6 @@ async function fetchReservedDomains() {
             } else {
                 searchDomain.placeholder = "e.g. william";
             }
-
         }
     } catch (error) {
         console.error(error.message);
