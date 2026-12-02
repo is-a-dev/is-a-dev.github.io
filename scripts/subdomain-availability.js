@@ -1,13 +1,18 @@
 let isSearching = false;
 let reservedDomains;
 let searchTimeout;
-const DOMAIN_PATTERN = /^[a-zA-Z0-9_][a-zA-Z0-9.-]*/;
+const DOMAIN_PATTERN = /^[a-zA-Z0-9_][a-zA-Z0-9._-]*/;
 
 const searchDomain = document.getElementById("search-domain");
 const resultCard = document.getElementById("result-card");
 const resultNone = document.getElementById("result-none");
 const resultError = document.getElementById("result-error");
 const resultReserved = document.getElementById("result-reserved");
+const resultParentMissing = document.getElementById("result-parent-missing");
+const resultParentNS = document.getElementById("result-parent-ns");
+const resultNestedOwner = document.getElementById("result-nested-owner");
+const parentOwnerLink = document.getElementById("parent-owner-link");
+const parentOwner = document.getElementById("parent-owner");
 const userAvatar = document.getElementById("user-avatar");
 const userGitHubLink = document.getElementById("user-gh");
 const userGitHubName = document.getElementById("user-gh-name");
@@ -32,7 +37,7 @@ async function fetchReservedDomains() {
             } else {
                 searchDomain.placeholder = "e.g. william";
             }
-            
+
         }
     } catch (error) {
         console.error(error.message);
@@ -40,7 +45,8 @@ async function fetchReservedDomains() {
 }
 
 function hideResults() {
-    [resultCard, resultNone, resultError, resultReserved].forEach((el) => el.classList.add("hidden"));
+    [resultCard, resultNone, resultError, resultReserved, resultParentMissing, resultParentNS, resultNestedOwner]
+        .forEach((el) => el.classList.add("hidden"));
 }
 
 function isReserved(domain) {
@@ -48,6 +54,57 @@ function isReserved(domain) {
         reservedDomains?.includes(domain) ||
         reservedDomains?.some((pattern) => /\[/.test(pattern) && new RegExp(pattern).test(domain))
     );
+}
+
+async function fetchDomain(name) {
+    const response = await fetch(`https://raw.githubusercontent.com/is-a-dev/register/main/domains/${name}.json`);
+    if (response.ok) return response.json();
+    if (response.status === 404) return null;
+    throw new Error("Something went wrong");
+}
+
+function setParentName(name) {
+    document.querySelectorAll(".parent-name").forEach((el) => {
+        el.textContent = name;
+    });
+}
+
+// Mirrors the nested-subdomain rules in register/tests/domains.test.js:
+// every parent must exist, no parent may have NS records, and only the
+// top-level parent's owner may register the nested subdomain.
+async function checkNestedAvailability(search) {
+    const labels = search.split(".");
+    const parents = [];
+    for (let i = 1; i < labels.length; i++) {
+        const parent = labels.slice(i).join(".");
+        if (!parent.startsWith("_")) parents.push(parent);
+    }
+
+    let topParentData = null;
+    for (const parent of parents) {
+        const parentData = await fetchDomain(parent);
+        if (!parentData) {
+            setParentName(parent);
+            resultParentMissing.classList.remove("hidden");
+            return;
+        }
+        if (parentData.records && parentData.records.NS) {
+            setParentName(parent);
+            resultParentNS.classList.remove("hidden");
+            return;
+        }
+        topParentData = parentData;
+    }
+
+    if (!topParentData) {
+        resultNone.classList.remove("hidden");
+        return;
+    }
+
+    setParentName(parents[parents.length - 1]);
+    parentOwnerLink.href = `https://github.com/${topParentData.owner.username}`;
+    parentOwner.textContent = topParentData.owner.username;
+    resultNestedOwner.classList.remove("hidden");
 }
 
 async function check() {
@@ -63,12 +120,11 @@ async function check() {
 
     isSearching = true;
     try {
-        const response = await fetch(`https://raw.githubusercontent.com/is-a-dev/register/main/domains/${search}.json`);
-        if (!response.ok && response.status !== 404) throw new Error("Something went wrong");
-
-        const data = response.ok ? await response.json() : null;
+        const data = await fetchDomain(search);
         if (data) {
             propagateResult(data, search);
+        } else if (search.includes(".")) {
+            await checkNestedAvailability(search);
         } else {
             resultNone.classList.remove("hidden");
         }
